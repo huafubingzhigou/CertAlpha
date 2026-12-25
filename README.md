@@ -92,6 +92,13 @@ docker run -d --name certalpha-web -p 8600:8600 certalpha:latest
 
 `tests/run_all.py` 在执行前核对测试文件清单、源码哈希、依赖锁哈希和预期用例数（见 `tests/test_inventory.json`），纯 pytest 文件也会被显式收集，零测试退出不能冒充通过；只有在整体回归全绿后才可用 `--refresh-inventory` 重写清单。单个测试文件直接 `pytest` 可能因内部 `sys.exit` 报错，请走 `run_all.py` 或脚本方式。
 
+当前树的两处既有缺口（与 HMM/D2 移除无关，移除前的代码即已如此）：
+
+- `tests/test_inventory.json` 生成于 2026-10-30，HMM/D2 移除后测试文件集与源码哈希已变，因此 `run_all.py` 会在预检阶段直接 fail-closed，需要一次全绿回归后用 `--refresh-inventory` 重新封存。
+- `tests/test_governance_adversarial.py` 在收集阶段即失败：`certalpha/trading_design.py:25` 抛 `ValueError: Incomplete trading design contract`。
+
+已实测通过的部分：`tests/test_factor_forward_accounts.py`、`tests/test_forward_state_evidence.py`、`tests/test_formula_history.py`、`tests/test_production_anomalies.py` 共 92 个用例全绿。
+
 ## 目录
 
 - `certalpha/`：因子合同、闸门、统计验证、PIT 数据层、台账与研究编排（470+ 个模块）。
