@@ -4,12 +4,7 @@
 
 本仓库**只含源码、冻结协议与回归测试**：数据（`data_csmar/`、`data/pku_csmar*`）、运行产物（`certalpha_runs/`）、前端构建产物（`webapp-ui/dist/`）和 `node_modules/` 都不入库。
 
-## 当前状态（2026-12-25）
 
-- 已移除 **HMM 市场状态观察**（`certalpha/hmm_label_protocol.py`、`hmm_market_observer.py`、`scripts/observe_hmm_market.py`）与 **D2 每日输入/打分流水线**（`certalpha/d2_*`、`certalpha/close_market_inputs.py`、`daily_pipeline*.py`）。
-- 随之移除依赖它们才能运转的 **收盘自动化编排**（`certalpha/close_automation.py`、`close_index_source.py`、`scripts/publish_hmm_current.py`、`webapp-ui` 的 `CloseAutomationPanel` / `MarketStateTable` / `DailyPipelinePanel`）以及永远处于 `BLOCKED` 的 MVO 阶段；对应的 `/api/workspace/close-automation*` 与 `/api/workspace/data-contracts` 路由一并下线。
-- 保留并接替原有职责的部分：数据刷新由 `certalpha/market_scheduler.py` 承担，前向跟踪由 `certalpha/history_forward_validation.py` 与 `certalpha/factor_forward_accounts.py` 承担。
-- 公式回看窗口计算从退役的 D2 装配层抽出为 `certalpha/formula_history.py`（`history_requirement`），由前向账户与前向窗口继续调用，不再依赖任何模型层。
 
 ## 核心闭环
 
