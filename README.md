@@ -2,7 +2,7 @@
 
 面向 A 股的因子挖掘与验证系统。LLM 产出可被证伪的研究假设，受限 AST 把假设编译成表达式，前视检查、覆盖度、预筛、DSR/PBO 全检、一次性封存终审和入池去重逐层裁决，全过程写入不可变试验台账；本地研究工作台把这条链路、证据台账、行情工具和模拟交易放在同一个 Web 界面里。
 
-本仓库**只含源码、冻结协议与回归测试**：数据（`data_csmar/`、`data/pku_csmar*`）、运行产物（`certalpha_runs/`）、前端构建产物（`webapp-ui/dist/`）和 `node_modules/` 都不入库。
+本仓库**只含源码、冻结协议与回归测试**：数据（`data/pku_csmar*`）、运行产物（`certalpha_runs/`）、前端构建产物（`webapp-ui/dist/`）和 `node_modules/` 都不入库。
 
 
 
