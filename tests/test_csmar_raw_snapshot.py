@@ -40,6 +40,20 @@ def test_raw_snapshot_rejects_unregistered_missing_and_changed_data(store):
         raw_store_snapshot(root)
 
 
+def test_raw_snapshot_records_pinned_extra_files(store):
+    root, data, _ = store
+    extra = data.with_name("extra.parquet")
+    extra.write_bytes(b"extra")
+    digest = hashlib.sha256(b"extra").hexdigest()
+    snap = raw_store_snapshot(root, extra_hashes={"TRD_Dalyr/extra.parquet": digest})
+    assert snap["file_count"] == 1 and snap["extra_file_count"] == 1
+    assert snap["extra_files"] == {"TRD_Dalyr/extra.parquet": digest}
+    with pytest.raises(RuntimeError, match="指纹不一致"):
+        raw_store_snapshot(root, extra_hashes={"TRD_Dalyr/extra.parquet": "0" * 64})
+    with pytest.raises(RuntimeError, match="文件集"):
+        raw_store_snapshot(root)
+
+
 def test_raw_snapshot_detects_path_traversal_and_duplicate_entries(store):
     root, _, manifest = store
     entry = manifest["tables"]["TRD_Dalyr"]["files"][0]

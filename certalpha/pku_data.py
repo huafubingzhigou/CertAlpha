@@ -191,7 +191,16 @@ def load_panel(split: str, col: str) -> pd.DataFrame:
     if not path.is_file():
         raise FileNotFoundError(f"CSMAR 准备面板缺字段 {split}/{name}: {path}")
     verify_batch_manifest_binding(path)
-    return pd.read_parquet(path)
+    frame = pd.read_parquet(path)
+    if split == "train" and len(frame.index):
+        source = provenance()
+        boundary = source.get("holdout_start") or source.get("development_boundary_exclusive") or FINAL_VAL_START
+        cut = pd.Timestamp(boundary)
+        if frame.index.max() >= cut and os.environ.get("CERTALPHA_ALLOW_DEV_HOLDOUT") != "1":
+            raise RuntimeError(
+                f"panel_train 含保留区间（>= {cut.date()}）；请使用重建后的数据，"
+                "或显式设置 CERTALPHA_ALLOW_DEV_HOLDOUT=1 声明开发用途")
+    return frame
 
 
 def development_forward_returns(close: pd.DataFrame, horizon: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:

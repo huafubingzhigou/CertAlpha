@@ -144,9 +144,16 @@ def detail(code,root=ROOT):
     return {'code':code,'rows':read(run/'charts.json',{}).get(code,[])}
 
 def update(root=ROOT,scheduled=False,seed=None):
-    from scripts.collect_hithink_d2_increment import MCP
+    from scripts.collect_hithink_d2_increment import MCP, credential
     from .hithink_increment import envelope
     f=folder(root);f.mkdir(parents=True,exist_ok=True)
+    try:
+        credential()
+    except RuntimeError:
+        status={'state':'skipped','message':'未配置 Hithink 凭证，跳过行情更新',
+                'started_at':now().isoformat(),'finished_at':now().isoformat()}
+        atomic(f/'status.json',status)
+        return status
     db=sqlite3.connect(f/'lock.sqlite3',timeout=0)
     try:db.execute('BEGIN IMMEDIATE')
     except sqlite3.OperationalError:db.close();return {'state':'running','message':'已有更新在执行'}

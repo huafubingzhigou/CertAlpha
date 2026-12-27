@@ -18,6 +18,20 @@ import pandas as pd
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+# 保留区间起点：panel_train 只含该日之前的数据，panel_test 只含该日及之后的数据。
+HOLDOUT_START = "2023-08-08"
+
+# 原始库中未登记到 data_csmar/manifest.json、但已随仓库入库的 parquet：
+# - TRD_Dalyr/2026_p_uploaded_20261109.parquet：2026-09 之后的增量，超出构建区间（2018–2024）不被读取；
+# - universe_snapshots/identity_v1/sources/AF_Co_source.parquet：身份映射快照来源，非行情表。
+# 以完整 SHA-256 钉死，内容变化即拒绝构建；新增任何其它未登记文件仍按文件集不一致拒绝。
+RAW_UNREGISTERED_EXTRAS = {
+    "TRD_Dalyr/2026_p_uploaded_20261109.parquet":
+        "886cad5993ef90a30aff91e16521670af3aaece66ddacd2d35c9f53c4fd93cbf",
+    "universe_snapshots/identity_v1/sources/AF_Co_source.parquet":
+        "4498ad4c2c81f499cde76ceeaeba3bc92458b5a25674d3e8b970135c1c9e5427",
+}
+
 from certalpha import csmar_loader  # noqa: E402
 from certalpha.pit_data import get_panel  # noqa: E402
 from certalpha.pku_factor_runtime import seed_expressions  # noqa: E402
@@ -34,11 +48,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def raw_store_snapshot(root: Path) -> dict:
+def raw_store_snapshot(root: Path, extra_hashes: dict[str, str] | None = None) -> dict:
     """Check raw parquet inventory and pin full hashes for this build.
 
     The existing raw manifest contains shortened hashes. Matching those hashes
     checks consistency, not the identity or authenticity of the data provider.
+    ``extra_hashes`` may pin files present on disk but not registered in the
+    manifest; they are hashed and recorded, and any other unregistered file is
+    still rejected.
     """
     root = root.resolve()
     manifest_path = root / "manifest.json"
@@ -56,8 +73,11 @@ def raw_store_snapshot(root: Path) -> dict:
                 raise RuntimeError(f"原始 CSMAR 文件重复或指纹无效: {rel}")
             registered[rel] = entry["sha256"]
     actual = {p.relative_to(root).as_posix() for p in root.rglob("*.parquet") if p.is_file()}
-    if not registered or actual != set(registered):
-        raise RuntimeError(f"原始 CSMAR 文件集与清单不一致: missing={sorted(set(registered)-actual)[:5]}, extra={sorted(actual-set(registered))[:5]}")
+    extra_hashes = dict(extra_hashes or {})
+    unregistered = actual - set(registered)
+    missing = set(registered) - actual
+    if not registered or missing or unregistered != set(extra_hashes):
+        raise RuntimeError(f"原始 CSMAR 文件集与清单不一致: missing={sorted(missing)[:5]}, extra={sorted(unregistered-set(extra_hashes))[:5]}")
     hashes = {}
     physical_roots = set()
     for rel, prefix in sorted(registered.items()):
@@ -67,10 +87,19 @@ def raw_store_snapshot(root: Path) -> dict:
         if not digest.startswith(prefix):
             raise RuntimeError(f"原始 CSMAR 文件指纹不一致: {rel}")
         hashes[rel] = digest
-    aggregate = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":"))
+    extras = {}
+    for rel, expected in sorted(extra_hashes.items()):
+        if rel not in actual or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise RuntimeError(f"未登记原始文件声明无效: {rel}")
+        digest = sha256_file(root / rel)
+        if digest != expected:
+            raise RuntimeError(f"未登记原始文件指纹不一致: {rel}")
+        extras[rel] = digest
+    aggregate = hashlib.sha256(json.dumps({**hashes, **extras}, sort_keys=True, separators=(",", ":"))
                                .encode("utf-8")).hexdigest()
     return {"manifest_sha256": sha256_file(manifest_path),
             "full_file_hashes_sha256": aggregate, "file_count": len(hashes),
+            "extra_file_count": len(extras), "extra_files": extras,
             "physical_table_roots": sorted(physical_roots)}
 
 
@@ -159,7 +188,7 @@ def main() -> int:
                      REPO / "certalpha" / "pit_data.py", REPO / "certalpha" / "pku_factor_runtime.py"]
     build_hashes = {p.relative_to(REPO).as_posix(): sha256_file(p) for p in build_sources}
     raw_root = Path(csmar_loader.CSMAR_DIR).resolve()
-    raw_snapshot = raw_store_snapshot(raw_root)
+    raw_snapshot = raw_store_snapshot(raw_root, extra_hashes=RAW_UNREGISTERED_EXTRAS)
 
     out = Path(args.out).resolve()
     if "task5_data" in str(out).replace("\\", "/").lower():
@@ -181,19 +210,16 @@ def main() -> int:
         "is_one_price_limit_up": "flag_limit_up",
         "is_one_price_limit_down": "flag_limit_down",
     }
+    holdout_start = pd.Timestamp(HOLDOUT_START)
     for name, frame in frames.items():
         target = renamed.get(name, name)
         if target.startswith("flag_"):
             frame = frame.astype("float32")
-        write_parquet(frame, out / "panel_train" / f"{target}.parquet")
-    # A separate holdout view is available for consumers that require a split.
-    holdout_start = pd.Timestamp("2023-08-08")
-    for name, frame in frames.items():
-        target = renamed.get(name, name)
-        sub = frame.loc[frame.index >= holdout_start]
-        if target.startswith("flag_"):
-            sub = sub.astype("float32")
-        write_parquet(sub, out / "panel_test" / f"{target}.parquet")
+        # 训练视图与保留视图互斥；panel_train 不再包含保留区间。
+        write_parquet(frame.loc[frame.index < holdout_start],
+                      out / "panel_train" / f"{target}.parquet")
+        write_parquet(frame.loc[frame.index >= holdout_start],
+                      out / "panel_test" / f"{target}.parquet")
 
     base = {k: frames[k] for k in ("open", "high", "low", "close", "volume", "amount")}
     families = {"price": [], "risk": [], "liquidity": [], "interaction": []}
@@ -230,7 +256,7 @@ def main() -> int:
 
     if any(sha256_file(p) != build_hashes[p.relative_to(REPO).as_posix()] for p in build_sources):
         raise RuntimeError("准备数据期间构建源码发生变化，拒绝封存；请使用新的输出目录重建")
-    if raw_store_snapshot(raw_root) != raw_snapshot:
+    if raw_store_snapshot(raw_root, extra_hashes=RAW_UNREGISTERED_EXTRAS) != raw_snapshot:
         raise RuntimeError("准备数据期间原始 CSMAR 文件发生变化，拒绝封存")
     provenance = {
         "schema": "certalpha-pku-csmar-v1",
@@ -245,6 +271,8 @@ def main() -> int:
         "pit_known_limits": panel.metadata.get("known_limits", []),
         "source_package_manifest": str(raw_root / "source_packages.json"),
         "date_range": [args.start, args.end],
+        "holdout_start": HOLDOUT_START,
+        "split_rule": "panel_train: index < holdout_start; panel_test: index >= holdout_start; 互斥且无重叠",
         "universe": args.universe,
         "security_scope": {"source": "CSMAR TRD_Dalyr.Markettype",
                            "included_codes": [1, 4, 16, 32, 64],
